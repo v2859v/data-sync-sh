@@ -1,0 +1,6 @@
+# dataset sync target settings
+remote: storage.lan:/srv/datasets
+local_root: ./data
+manifest: .data-sync.sha256
+checksum: sha256
+exclude: "*.tmp,.cache/,*.partial"
