@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../lib/verify.sh
+. "$ROOT/lib/verify.sh"
+
+CONFIG="$ROOT/config/sync.yaml"
+DRY_RUN=0
+VERIFY_ONLY=0
+
+usage() {
+  cat <<'EOF'
+data-sync - pull a dataset with rsync and verify it with checksums
+
+usage: bin/data-sync [options]
+
+  --config PATH   yaml config to read (default: config/sync.yaml)
+  --dry-run       print the rsync command, copy nothing
+  --verify-only   skip rsync, only check the local manifest
+  -h, --help      show this help
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --config) CONFIG="$2"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --verify-only) VERIFY_ONLY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'unknown flag: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+if [ ! -f "$CONFIG" ]; then
+  printf 'missing config: %s\n' "$CONFIG" >&2
+  exit 2
+fi
+
+REMOTE="$(yaml_get "$CONFIG" remote)"
+LOCAL_ROOT="$(yaml_get "$CONFIG" local_root)"
+MANIFEST_NAME="$(yaml_get "$CONFIG" manifest)"
+CHECKSUM="$(yaml_get "$CONFIG" checksum)"
+EXCLUDE="$(yaml_get "$CONFIG" exclude)"
+
+MANIFEST_NAME="${MANIFEST_NAME:-.data-sync.sha256}"
+CHECKSUM="${CHECKSUM:-sha256}"
+
+if [ -z "$REMOTE" ] || [ -z "$LOCAL_ROOT" ]; then
+  printf 'remote and local_root are required in %s\n' "$CONFIG" >&2
+  exit 2
+fi
+
+case "$CHECKSUM" in
+  sha256) SUM_BIN=sha256sum ;;
+  sha1) SUM_BIN=sha1sum ;;
+  md5) SUM_BIN=md5sum ;;
+  *) printf 'unsupported checksum: %s\n' "$CHECKSUM" >&2; exit 2 ;;
+esac
+
+MANIFEST="$LOCAL_ROOT/$MANIFEST_NAME"
+
+if [ "$VERIFY_ONLY" -eq 1 ]; then
+  verify_manifest "$LOCAL_ROOT" "$MANIFEST" "$SUM_BIN" || exit $?
+  exit 0
+fi
+
+RSYNC_ARGS=(-a --partial --info=stats1)
+if [ -n "$EXCLUDE" ]; then
+  IFS=',' read -r -a patterns <<< "$EXCLUDE"
+  for pattern in "${patterns[@]}"; do
+    if [ -n "$pattern" ]; then
+      RSYNC_ARGS+=(--exclude "$pattern")
+    fi
+  done
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  printf 'rsync'
+  printf ' %q' "${RSYNC_ARGS[@]}" "$REMOTE" "$LOCAL_ROOT/"
+  printf '\n'
+  exit 0
+fi
+
+require_cmd rsync
+require_cmd "$SUM_BIN"
+
+mkdir -p "$LOCAL_ROOT"
+rsync "${RSYNC_ARGS[@]}" "$REMOTE" "$LOCAL_ROOT/"
+write_manifest "$LOCAL_ROOT" "$MANIFEST" "$SUM_BIN"
+verify_manifest "$LOCAL_ROOT" "$MANIFEST" "$SUM_BIN"
+printf 'sync ok: %s files verified\n' "$(count_entries "$MANIFEST")"
