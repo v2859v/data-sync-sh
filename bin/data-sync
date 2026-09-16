@@ -69,6 +69,7 @@ RSYNC_ARGS=(-a --partial --info=stats1)
 if [ -n "$EXCLUDE" ]; then
   IFS=',' read -r -a patterns <<< "$EXCLUDE"
   for pattern in "${patterns[@]}"; do
+    pattern="$(printf '%s' "$pattern" | tr -d '[:space:]')"
     if [ -n "$pattern" ]; then
       RSYNC_ARGS+=(--exclude "$pattern")
     fi
